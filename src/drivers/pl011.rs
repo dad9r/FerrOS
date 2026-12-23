@@ -2,8 +2,24 @@ use core::ptr::{read_volatile, write_volatile};
 
 const DR: usize = 0x00;
 const FR: usize = 0x18;
+const IBRD: usize = 0x24;
+const FBRD: usize = 0x28;
+const LCR_H: usize = 0x2c;
+const CR: usize = 0x30;
+const IMSC: usize = 0x38;
+const ICR: usize = 0x44;
 
+const FR_BUSY: u32 = 1 << 3;
 const FR_TXFF: u32 = 1 << 5;
+
+const LCR_H_FEN: u32 = 1 << 4;
+const LCR_H_WLEN_8: u32 = 0b11 << 5;
+
+const CR_UARTEN: u32 = 1 << 0;
+const CR_TXE: u32 = 1 << 8;
+const CR_RXE: u32 = 1 << 9;
+
+const ICR_ALL: u32 = 0x7ff;
 
 pub struct Pl011 {
     base: usize,
@@ -17,6 +33,38 @@ impl Pl011 {
     /// control of the peripheral.
     pub const unsafe fn new(base: usize) -> Self {
         Self { base }
+    }
+
+    pub fn init(&mut self, clock_hz: u32, baud_rate: u32) -> Option<()> {
+        let (integer, fractional) = baud_divisors(clock_hz, baud_rate)?;
+
+        // Disable the UART.
+        self.write_reg(CR, 0);
+
+        // Wait for any active transmission to finish.
+        while self.read_reg(FR) & FR_BUSY != 0 {
+            core::hint::spin_loop();
+        }
+
+        // Flush the FIFOs by disabling them.
+        self.write_reg(LCR_H, 0);
+
+        // Disable and clear interrupts.
+        self.write_reg(IMSC, 0);
+        self.write_reg(ICR, ICR_ALL);
+
+        // Configure the baud rate.
+        self.write_reg(IBRD, integer);
+        self.write_reg(FBRD, fractional);
+
+        // Configure 8N1 and enable FIFOs.
+        // This write also latches the baud rate divisors.
+        self.write_reg(LCR_H, LCR_H_WLEN_8 | LCR_H_FEN);
+
+        // Enable the UART, transmitter, and receiver.
+        self.write_reg(CR, CR_UARTEN | CR_TXE | CR_RXE);
+
+        Some(())
     }
 
     fn read_reg(&self, offset: usize) -> u32 {
@@ -39,4 +87,24 @@ impl Pl011 {
             self.putc(byte);
         }
     }
+}
+
+fn baud_divisors(clock_hz: u32, baud_rate: u32) -> Option<(u32, u32)> {
+    if clock_hz == 0 || baud_rate == 0 {
+        return None;
+    }
+
+    let clock = u64::from(clock_hz);
+    let baud = u64::from(baud_rate);
+
+    let scaled = (4 * clock + baud / 2) / baud;
+
+    let integer = scaled >> 6;
+    let fractional = scaled & 0x3f;
+
+    if integer == 0 || integer > 0xffff {
+        return None;
+    }
+
+    Some((integer as u32, fractional as u32))
 }
