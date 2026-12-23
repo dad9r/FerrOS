@@ -24,7 +24,7 @@ SECTIONS
 	{
 		__bss_start = .;
 
-		*(.bss.stack)
+		KEEP(*(.bss.stack))
 		__stack_top = .;
 
 		*(.bss .bss.*)
