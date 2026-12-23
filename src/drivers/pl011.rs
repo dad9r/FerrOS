@@ -108,3 +108,53 @@ fn baud_divisors(clock_hz: u32, baud_rate: u32) -> Option<(u32, u32)> {
 
     Some((integer as u32, fractional as u32))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::baud_divisors;
+
+    #[test]
+    fn standard_48mhz_configuration() {
+        assert_eq!(baud_divisors(48_000_000, 115_200), Some((26, 3)));
+    }
+
+    #[test]
+    fn standard_3mhz_configuration() {
+        assert_eq!(baud_divisors(3_000_000, 115_200), Some((1, 40)));
+    }
+
+    #[test]
+    fn lower_baud_rate() {
+        assert_eq!(baud_divisors(48_000_000, 9_600), Some((312, 32)));
+    }
+
+    #[test]
+    fn fractional_rounding_carries_into_integer() {
+        assert_eq!(baud_divisors(31_990, 1_000), Some((2, 0)));
+    }
+
+    #[test]
+    fn minimum_divisor() {
+        assert_eq!(baud_divisors(48_000_000, 3_000_000), Some((1, 0)));
+    }
+
+    #[test]
+    fn divisor_too_small() {
+        assert_eq!(baud_divisors(48_000_000, 4_000_000), None);
+    }
+
+    #[test]
+    fn divisor_too_large() {
+        assert_eq!(baud_divisors(48_000_000, 1), None);
+    }
+
+    #[test]
+    fn zero_baud_rate() {
+        assert_eq!(baud_divisors(48_000_000, 0), None);
+    }
+
+    #[test]
+    fn zero_clock_frequency() {
+        assert_eq!(baud_divisors(0, 115_200), None);
+    }
+}

@@ -1,14 +1,11 @@
 #![no_std]
 #![no_main]
 
-mod board;
-mod drivers;
-
 use core::arch::global_asm;
 use core::panic::PanicInfo;
 
-use board::raspberry_pi4::{UART0_BASE, UART0_CLOCK_HZ};
-use drivers::pl011::Pl011;
+use ferros::board::raspberry_pi4::{UART0_BASE, UART0_CLOCK_HZ};
+use ferros::drivers::pl011::Pl011;
 
 global_asm!(include_str!("../boot/boot.S"));
 
