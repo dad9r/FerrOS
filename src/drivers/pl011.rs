@@ -35,6 +35,19 @@ impl Pl011 {
         Self { base }
     }
 
+    /// Permanently takes over the UART for fatal error reporting.
+    ///
+    /// # Safety
+    ///
+    /// The base must identify a valid, accessible PL011 MMIO region.
+    /// All other execution contexts must have stopped accessing the
+    /// peripheral, and the previous owner must never resume using it.
+    ///
+    /// The UART must already be initialized for reliable output.
+    pub unsafe fn emergency_takeover(base: usize) -> Self {
+        Self { base }
+    }
+
     pub fn init(&mut self, clock_hz: u32, baud_rate: u32) -> Option<()> {
         let (integer, fractional) = baud_divisors(clock_hz, baud_rate)?;
 
@@ -82,6 +95,12 @@ impl Pl011 {
         self.write_reg(DR, byte as u32);
     }
 
+    pub fn flush(&mut self) {
+        while self.read_reg(FR) & FR_BUSY != 0 {
+            core::hint::spin_loop();
+        }
+    }
+
     pub fn write(&mut self, message: &str) {
         for byte in message.bytes() {
             self.putc(byte);
@@ -107,6 +126,13 @@ fn baud_divisors(clock_hz: u32, baud_rate: u32) -> Option<(u32, u32)> {
     }
 
     Some((integer as u32, fractional as u32))
+}
+
+impl core::fmt::Write for Pl011 {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        self.write(s);
+        Ok(())
+    }
 }
 
 #[cfg(test)]

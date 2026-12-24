@@ -2,6 +2,7 @@
 #![no_main]
 
 use core::arch::global_asm;
+use core::fmt::Write;
 use core::panic::PanicInfo;
 
 use ferros::board::raspberry_pi4::{UART0_BASE, UART0_CLOCK_HZ};
@@ -25,7 +26,21 @@ pub extern "C" fn kernel_main() -> ! {
 }
 
 #[panic_handler]
-fn panic(_info: &PanicInfo) -> ! {
+fn panic(info: &PanicInfo) -> ! {
+    // Prevent asynchronous exceptions from interrupting
+    // fatal error reporting.
+    unsafe {
+        core::arch::asm!("msr daifset, #0xf");
+    }
+
+    // SAFETY: Only the primary core is executing kernel
+    // code, and the previous execution path will never resume.
+    let mut uart = unsafe { Pl011::emergency_takeover(UART0_BASE) };
+
+    let _ = writeln!(uart, "\nKERNEL PANIC");
+    let _ = writeln!(uart, "{}", info);
+    uart.flush();
+
     loop {
         core::hint::spin_loop();
     }
