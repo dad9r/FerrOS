@@ -5,6 +5,7 @@ use core::arch::global_asm;
 use core::fmt::Write;
 use core::panic::PanicInfo;
 
+use ferros::arch::aarch64::exceptions;
 use ferros::board::raspberry_pi4::{UART0_BASE, UART0_CLOCK_HZ};
 use ferros::drivers::pl011::Pl011;
 
@@ -12,6 +13,9 @@ global_asm!(include_str!("../boot/boot.S"));
 
 #[no_mangle]
 pub extern "C" fn kernel_main() -> ! {
+    unsafe {
+        exceptions::install();
+    }
     let mut uart = unsafe { Pl011::new(UART0_BASE) };
 
     uart.init(UART0_CLOCK_HZ, 115_200)
@@ -19,6 +23,10 @@ pub extern "C" fn kernel_main() -> ! {
 
     uart.write("FerrOS\n");
     uart.write("Bare-metal Rust is running!\n");
+
+    unsafe {
+        core::arch::asm!("udf #0");
+    }
 
     loop {
         core::hint::spin_loop();
