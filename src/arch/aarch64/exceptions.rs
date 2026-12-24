@@ -25,3 +25,23 @@ pub unsafe fn install() {
         );
     }
 }
+
+pub fn vector_context(slot: u64) -> &'static str {
+    match slot >> 2 {
+        0 => "Current EL, SP_EL0",
+        1 => "Current EL, SP_ELx",
+        2 => "Lower EL, AArch64",
+        3 => "Lower EL, AArch32",
+        _ => "Unknown context",
+    }
+}
+
+pub fn vector_kind(slot: u64) -> &'static str {
+    match slot & 0b11 {
+        0 => "Synchronous",
+        1 => "IRQ",
+        2 => "FIQ",
+        3 => "SError",
+        _ => unreachable!(),
+    }
+}
