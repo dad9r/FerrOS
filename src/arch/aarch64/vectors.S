@@ -39,9 +39,13 @@ exception_vectors:
 
 exception_sync_current_spx:
     msr daifset, #0xf
-1:
-    wfe
-    b 1b
+
+    mrs x0, esr_el3
+    mrs x1, elr_el3
+    mrs x2, spsr_el3
+    mrs x3, far_el3
+
+    b exception_report
 
 exception_unhandled:
     msr daifset, #0xf

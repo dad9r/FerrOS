@@ -53,3 +53,28 @@ fn panic(info: &PanicInfo) -> ! {
         core::hint::spin_loop();
     }
 }
+
+#[no_mangle]
+pub extern "C" fn exception_report(esr: u64, elr: u64, spsr: u64, far: u64) -> ! {
+    let mut uart = unsafe { Pl011::emergency_takeover(UART0_BASE) };
+
+    let ec = (esr >> 26) & 0x3f;
+    let il = (esr >> 25) & 1;
+    let iss = esr & 0x01ff_ffff;
+
+    let _ = writeln!(uart, "\nKERNEL EXCEPTION");
+    let _ = writeln!(uart, "ESR_EL3:  {:#018x}", esr);
+    let _ = writeln!(uart, "ELR_EL3:  {:#018x}", elr);
+    let _ = writeln!(uart, "SPSR_EL3: {:#018x}", spsr);
+    let _ = writeln!(uart, "FAR_EL3:  {:#018x} (raw)", far);
+
+    let _ = writeln!(uart, "EC:       {:#04x}", ec);
+    let _ = writeln!(uart, "IL:       {}", il);
+    let _ = writeln!(uart, "ISS:      {:#09x}", iss);
+
+    uart.flush();
+
+    loop {
+        core::hint::spin_loop();
+    }
+}
