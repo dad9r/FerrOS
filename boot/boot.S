@@ -7,7 +7,7 @@ _start:
 	mrs x0, mpidr_el1
 	and x0, x0, #0xff
 
-	// Only core 0  initializes ferros for now
+	// Only core 0 initializes ferros for now
 	cbz x0, .lprimary
 
 .lpark:
@@ -15,7 +15,7 @@ _start:
 	b .lpark
 
 .lprimary:
-	// Mask IRG, FIQ, SError and debug exceptions for now.
+	// Mask IRQ, FIQ, SError and debug exceptions for now.
 	msr daifset, #0xf
 
 	// Clear .bss in 8-byte chunks.
@@ -41,7 +41,3 @@ _start:
 	b 3b
 
 .size _start, . - _start
-
-.section .bss.stack, "aw", %nobits
-.align 4
-.skip 16384
