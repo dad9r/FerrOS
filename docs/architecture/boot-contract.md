@@ -139,7 +139,7 @@ Using QEMU 10.2.1, raspi4b, direct ELF boot:
 - Explicit DAIF masking was verified on a secondary core by clearing the masks through GDB and stepping the new first instruction.
 - Repeated breakpoints in the parking loop during an experiment involving SEV confirmed that returning from WFE does not escape the loop.
 
-The event experiment establishes parking-loop control flow, not that SEV caused the wakeups or that QEMU faithfully models hardware event delivery. Final three-boot regression testing and host-test results were not separately reported.
+The event experiment establishes parking-loop control flow, not that SEV caused the wakeups or that QEMU faithfully models hardware event delivery. Final three-boot regression testing and host tests were confirmed successful by the maintainer.
 
 ### Limitations
 
@@ -168,7 +168,7 @@ The following items remain open:
 1. **Physical Pi 4 handoff:** determine the actual firmware-to-kernel entry level, register convention, exception-mask state, MMU/cache state, and image-loading expectations.
 2. **RAM and reserved-memory map:** establish usable RAM bounds and regions reserved by firmware or devices. The ELF segment addresses alone do not define the complete RAM map.
 3. **Device tree:** determine whether and how QEMU supplies a device tree for this boot mode, and separately establish how the physical firmware provides it. Do not assume `x0` contains its address in the current QEMU configuration.
-4. **Secondary cores:** QEMU core selection and parking verified above; final regression results and physical hardware behavior remain outstanding.
+4. **Secondary cores:** QEMU core selection, parking and repeatability verified above; physical hardware behavior remains outstanding.
 5. **ELF loader behavior:** if FerrOS later relies on loader-provided zero-fill or other ELF loading details, verify those details directly. The current startup code explicitly clears BSS.
 6. **UART initialization:** explicit PL011 initialization is implemented; physical clock and wiring verification remains outstanding.
 
