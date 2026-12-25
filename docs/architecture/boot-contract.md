@@ -31,7 +31,9 @@ This uses QEMU's Raspberry Pi 4 machine model and direct ELF loading. It does **
 
 The observed QEMU version during this investigation was `10.2.1 (Debian 1:10.2.1+ds-1ubuntu3.3)`.
 
-## ELF image and linker layout
+## Historical ELF image and linker layout
+
+The measurements in this section describe the original boot-contract investigation, before the stack was separated from BSS. For the current layout and verification, see [Memory layout](memory-layout.md).
 
 The built image was inspected with:
 
@@ -107,22 +109,43 @@ The primary core was stopped at the first instruction of `_start` using GDB. The
 
 The `DAIF` state was captured before the `msr daifset, #0xf` instruction in FerrOS startup. FerrOS subsequently sets all four masks again. The initial mask state is therefore an observation of the QEMU handoff, not an effect of that FerrOS instruction.
 
-The general-purpose register values were captured at the entry breakpoint, before the first instruction (`mrs x0, mpidr_el1)) overwrites `x0`. In particular, this QEMU invocation did not provide a device-tree address in `x0`. The observation is limited to `x0`–`x3`: it does not prove that no device tree is available elsewhere or through another mechanism.
+The general-purpose register values were captured at the entry breakpoint, before startup overwrites `x0` with `mrs x0, mpidr_el1`. The observed zero value does not establish whether address zero is a valid device-tree pointer. The observation is limited to `x0`–`x3`: it does not prove that no device tree is available elsewhere or through another mechanism.
 
 ## Current FerrOS early-startup behavior
 
 The current `boot/boot.S` performs the following operations:
 
-1. Read `MPIDR_EL1` and mask the low affinity byte to identify the core.
-2. Allow core 0 to continue; park a core with a nonzero masked value in a `wfe` loop.
-3. Set all four `DAIF` exception masks.
+1. Set all four `DAIF` exception masks on every entering core.
+2. Read `MPIDR_EL1` and mask the low affinity byte to identify the core.
+3. Allow core 0 to continue; park a core with a nonzero masked value in `secondary_park`.
 4. Clear the linker-defined BSS range in 8-byte stores.
 5. Set `sp` to `__stack_top`.
 6. Call `kernel_main`.
 
-The Rust entry point currently writes diagnostic text through the PL011 UART and then spins. UART initialization is not yet explicit, so the current output path still depends on the device's state in the emulated environment.
+The Rust entry point installs exception vectors, explicitly initializes the PL011 UART, writes diagnostic text, and then spins. Physical UART clock and wiring verification remains outstanding.
 
-The current startup code's core-selection and secondary-core parking logic is present in the source, but a complete measurement of QEMU's secondary-core entry behavior has not yet been recorded.
+## Primary-core selection and secondary-core parking
+
+FerrOS uses a single-core initialization model. Every core entering `_start` explicitly masks debug exceptions, SError, IRQ and FIQ before reading `MPIDR_EL1`. Core selection uses Aff0 (bits 7:0), relying on the BCM2711 single-cluster topology. Only core 0 clears BSS, establishes a stack and enters `kernel_main`.
+
+Secondary cores enter the stackless `secondary_park` WFE/branch loop. Returning from WFE unconditionally branches back to the beginning of the loop. This path performs no shared-memory accesses or stack operations.
+
+### QEMU verification — 2026-12-25
+
+Using QEMU 10.2.1, raspi4b, direct ELF boot:
+
+- All four cores were observed at startup. Single-stepping the MRS instruction exposed MPIDR_EL1 values 0x80000000 through 0x80000003, confirming distinct Aff0 values.
+- Only core 0 established a stack and reached Rust; secondary cores retained their original stack pointers and remained parked.
+- Explicit DAIF masking was verified on a secondary core by clearing the masks through GDB and stepping the new first instruction.
+- Repeated breakpoints in the parking loop during an experiment involving SEV confirmed that returning from WFE does not escape the loop.
+
+The event experiment establishes parking-loop control flow, not that SEV caused the wakeups or that QEMU faithfully models hardware event delivery. Final three-boot regression testing and host-test results were not separately reported.
+
+### Limitations
+
+- Physical Raspberry Pi 4 startup and parking behavior remain unverified.
+- Aff0 alone is insufficient for arbitrary multi-cluster processor topologies.
+- Secondary-core release, per-core stacks and multicore synchronization are not implemented.
 
 ## What this investigation establishes
 
@@ -130,8 +153,7 @@ For the measured QEMU direct-ELF configuration:
 
 - The linked image is an AArch64 ELF executable with entry point `0x80000`.
 - The entry point, linker entry declaration, and `_start` symbol agree.
-- The final ELF includes RX text, read-only data, and a 16 KiB RW BSS segment.
-- The BSS/stack linker symbols agree with the BSS program header.
+- The original ELF included RX text, read-only data, and a 16 KiB RW BSS segment. The current stack is separate from BSS; see [Memory layout](memory-layout.md).
 - The primary core enters at EL3 with the MMU and instruction/data caches disabled.
 - The exception masks are already set on entry.
 - `x0`–`x3` are zero at the entry breakpoint.
@@ -146,9 +168,9 @@ The following items remain open:
 1. **Physical Pi 4 handoff:** determine the actual firmware-to-kernel entry level, register convention, exception-mask state, MMU/cache state, and image-loading expectations.
 2. **RAM and reserved-memory map:** establish usable RAM bounds and regions reserved by firmware or devices. The ELF segment addresses alone do not define the complete RAM map.
 3. **Device tree:** determine whether and how QEMU supplies a device tree for this boot mode, and separately establish how the physical firmware provides it. Do not assume `x0` contains its address in the current QEMU configuration.
-4. **Secondary cores:** observe how and when QEMU starts the other cores, what state they inherit, and verify the parking strategy.
+4. **Secondary cores:** QEMU core selection and parking verified above; final regression results and physical hardware behavior remain outstanding.
 5. **ELF loader behavior:** if FerrOS later relies on loader-provided zero-fill or other ELF loading details, verify those details directly. The current startup code explicitly clears BSS.
-6. **UART initialization:** explicitly configure the PL011 rather than relying on emulator startup state.
+6. **UART initialization:** explicit PL011 initialization is implemented; physical clock and wiring verification remains outstanding.
 
 ## References and related project files
 
