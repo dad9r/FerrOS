@@ -3,22 +3,26 @@
 .type _start, %function
 
 _start:
-	// Identify the executing core.
-	mrs x0, mpidr_el1
-	and x0, x0, #0xff
+    // Mask debug exceptions, SError, IRQ and FIQ on every core.
+    msr daifset, #0xf
 
-	// Only core 0 initializes ferros for now
-	cbz x0, .lprimary
+    // The BCM2711 has a single cluster of four Cortex-A72 cores.
+    // MPIDR_EL1.Aff0 (bits 7:0) identifies the core within it.
+    mrs x0, mpidr_el1
+    and x0, x0, #0xff
 
-.lpark:
-	wfe
-	b .lpark
+    // Only core 0 initializes FerrOS.
+    cbz x0, .lprimary
+
+secondary_park:
+    // Secondary cores have no stack and must not access
+    // mutable kernel state. Events may wake WFE, but
+    // execution always returns to the parking loop.
+    wfe
+    b secondary_park
 
 .lprimary:
-	// Mask IRQ, FIQ, SError and debug exceptions for now.
-	msr daifset, #0xf
-
-	// Clear .bss in 8-byte chunks.
+    // Clear .bss in 8-byte chunks.
 	ldr x0, =__bss_start
 	ldr x1, =__bss_end
 

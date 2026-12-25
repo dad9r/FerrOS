@@ -30,10 +30,6 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write("FerrOS\n");
     uart.write("Bare-metal Rust is running!\n");
 
-    unsafe {
-        core::arch::asm!("udf #0");
-    }
-
     loop {
         core::hint::spin_loop();
     }
