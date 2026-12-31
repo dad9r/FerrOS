@@ -6,10 +6,11 @@ This document records the boot environment currently measured for FerrOS when la
 
 It is deliberately specific to that configuration. It is **not** a statement of the Raspberry Pi 4 firmware-to-kernel handoff contract. The physical Pi boot chain and its handoff still need to be investigated and verified.
 
-Three kinds of statements are distinguished:
+Four kinds of statements are distinguished:
 
 - **Observed:** measured in the current QEMU/GDB setup or read from the built ELF.
 - **Defined by FerrOS:** behavior implemented by the current linker script or startup code.
+- **Source-derived expectation:** inferred from published firmware/emulator implementation or protocol documentation, pending measurement on the selected configuration.
 - **Not yet verified:** questions that remain open and must not be treated as boot guarantees.
 
 ## QEMU launch configuration
@@ -105,7 +106,7 @@ The primary core was stopped at the first instruction of `_start` using GDB. The
 | `SCTLR_EL3.C` (bit 2) | `0` | Data cache disabled |
 | `SCTLR_EL3.I` (bit 12) | `0` | Instruction cache disabled |
 | `DAIF` | `0xF` | Debug, SError, IRQ, and FIQ masks set |
-| `x0`–`x3` | all zero | No register argument observed in these registers |
+| `x0`–`x3` | all zero | Values alone do not establish an argument convention |
 
 The `DAIF` state was captured before the `msr daifset, #0xf` instruction in FerrOS startup. FerrOS subsequently sets all four masks again. The initial mask state is therefore an observation of the QEMU handoff, not an effect of that FerrOS instruction.
 
@@ -161,16 +162,75 @@ For the measured QEMU direct-ELF configuration:
 
 These findings describe this QEMU setup only. They should not be generalized into assumptions about physical Raspberry Pi firmware.
 
+## Source-derived boot contracts — 2026-12-30
+
+The following expectations come from published source and documentation, not new hardware measurements. The intended direction is to use a raw kernel image in both environments and initially execute the kernel at EL2, subject to validation. The current working development path remains direct ELF boot at EL3.
+
+### Physical Raspberry Pi 4
+
+The published [AArch64 ARM stub](https://github.com/raspberrypi/tools/blob/master/armstubs/armstub8.S) is a reference for the standard firmware handoff. Its BCM2711 path prepares non-secure EL2 execution, masks DAIF, configures the generic timer frequency to 54 MHz, passes the DTB address in x0 with x1–x3 zero, and parks secondary cores in a spin-table release loop. MMU and caches are expected disabled at kernel entry. These expectations depend on the actual firmware/stub configuration; the installed firmware version and actual register state still require verification.
+
+The [firmware configuration reference](https://www.raspberrypi.com/documentation/computers/config_txt.html) describes arm_64bit, kernel, kernel_address, armstub, device_tree and device_tree_address. Rather than rely on version-dependent load-address defaults, the proposed physical configuration explicitly matches the linker:
+
+```ini
+arm_64bit=1
+kernel=kernel8.img
+kernel_address=0x80000
+```
+
+Use the standard stub and retain firmware device-tree support. Firmware selects a base tree and applies overlays and configuration before handing it to the kernel. The [Linux AArch64 boot protocol](https://docs.kernel.org/arch/arm64/booting.html) provides a useful target convention: x0 is the physical DTB address, x1–x3 are zero, DTB alignment is eight bytes, DTB size is at most 2 MiB, and the MMU is off. These are protocol requirements, not universal ARM architectural guarantees.
+
+### QEMU image-format distinction
+
+The version-matched [QEMU ARM boot loader](https://github.com/qemu/qemu/blob/v10.2.1/hw/arm/boot.c) distinguishes ELF images from raw Linux-style images in arm_setup_direct_kernel_boot(). The direct ELF path sets the PC to the ELF entry point without executing the Linux boot stub. It can place the DTB at RAM base when space permits, but does not establish the Linux x0 argument convention. Thus the measured x0=0 and DTB at address zero do not establish a passed pointer.
+
+| Property | QEMU direct ELF (observed) | Physical standard stub (expected) | QEMU raw image (expected, untested) |
+| --- | --- | --- | --- |
+| Entry EL | EL3 | Non-secure EL2 | EL2 if enabled by machine boot configuration |
+| MMU/caches | Disabled | Disabled | Verify |
+| DAIF | Masked | Masked | Verify |
+| x0 | Zero, not an established DTB argument | DTB physical address | DTB physical address |
+| x1–x3 | Zero | Zero | Zero |
+| Secondary cores | Enter FerrOS directly | Stub parks them | QEMU board boot machinery; verify |
+| CNTFRQ_EL0 | 62.5 MHz | 54 MHz in published BCM2711 stub | Measure |
+| Load address | ELF entry 0x80000 | Explicitly configure 0x80000 | Expected 0x80000 for headerless image; verify |
+
+The [raspi4b board source](https://github.com/qemu/qemu/blob/v10.2.1/hw/arm/raspi4b.c) is also relevant to the machine-specific boot configuration. Raw-image behavior is a source-derived hypothesis, not a measured contract.
+
+### Proposed raw-image experiment
+
+Retain the ELF for symbols and generate a raw image (requires rust-objcopy, e.g. cargo-binutils and llvm-tools-preview):
+
+```sh
+rust-objcopy -O binary target/aarch64-unknown-none/debug/ferros kernel8.img
+qemu-system-aarch64 -machine raspi4b -display none -serial stdio -monitor none -kernel kernel8.img -S -gdb tcp::1234
+```
+
+Load the original ELF in GDB for symbols. Inspect the actual entry PC, CurrentEL, SP selection, SCTLR at the current EL, DAIF, x0–x3, DTB header, CNTFRQ_EL0 and secondary-core state before continuing. Confirm the raw image's first instruction corresponds to _start and its load address agrees with the linker. Raw images do not carry ELF entry or NOBITS allocation metadata; FerrOS must clear BSS and reserve its full linked memory footprint itself.
+
+Do not run the existing kernel through exception initialization at EL2: it currently accesses VBAR_EL3 and the EL3 exception-reporting registers, which are inaccessible from EL2. Migrate the exception implementation and regression tests deliberately before making raw boot the default. Retain the working ELF path during investigation. If retaining EL3 entry support, an explicit EL3-to-EL2 transition is required; EL2 cannot access EL3 registers to perform that transition.
+
+### Boot argument preservation
+
+Current boot.S overwrites x0 and x1. Use other scratch registers for core selection, BSS clearing and stack setup, and pass the original x0–x3 into the Rust entry point as integer values. Verify preservation with sentinel values at _start and kernel_main. Interpret x0 as a DTB address only for a verified boot protocol. Do not create Rust references or slices from address zero; physical address zero and Rust null-pointer validity are distinct concerns.
+
+### Device tree and memory observations
+
+The original QEMU ELF boot DTB was dumped from physical address 0. Its magic is 0xd00dfeed and total size is 0x206fe (132,862 bytes). The root memory node describes [0, 0x3c000000), or 960 MiB. The FDT reservation map reserves [0, 0x1000); a 64 MiB reusable CMA region is described separately. Four Cortex-A72 CPUs have spin-table release addresses 0xd8, 0xe0, 0xe8 and 0xf0. Those addresses overlap the observed DTB placement; do not infer actual release behavior from the tree alone. The GIC-400 is described in the tree; PCIe, RNG200, thermal and GENET nodes were removed/disabled by QEMU in the observed configuration.
+
+Protect the entire DTB range [0, 0x206fe) while needed, not just the first reserved page. Also reserve the kernel image, BSS, stack, firmware reservations and any live boot data. Treat the remaining RAM as unclassified until the memory and reservation descriptions have been interpreted. Reusable CMA is not equivalent to a fixed permanent reservation. Peripheral bus addresses must be translated using the applicable ranges properties. See the [Devicetree specification](https://devicetree-specification.readthedocs.io/en/stable/) and [BCM2711 peripheral specification](https://datasheets.raspberrypi.com/bcm2711/bcm2711-peripherals.pdf). Runtime parsing belongs to issue #6; allocator policy belongs to the memory-management milestone.
+
 ## Outstanding investigation
 
 The following items remain open:
 
 1. **Physical Pi 4 handoff:** determine the actual firmware-to-kernel entry level, register convention, exception-mask state, MMU/cache state, and image-loading expectations.
 2. **RAM and reserved-memory map:** establish usable RAM bounds and regions reserved by firmware or devices. The ELF segment addresses alone do not define the complete RAM map.
-3. **Device tree:** determine whether and how QEMU supplies a device tree for this boot mode, and separately establish how the physical firmware provides it. Do not assume `x0` contains its address in the current QEMU configuration.
+3. **Device tree and boot arguments:** preserve x0–x3, verify raw-image handoff and physical firmware handoff; implement validated parsing in #6.
 4. **Secondary cores:** QEMU core selection, parking and repeatability verified above; physical hardware behavior remains outstanding.
 5. **ELF loader behavior:** if FerrOS later relies on loader-provided zero-fill or other ELF loading details, verify those details directly. The current startup code explicitly clears BSS.
 6. **UART initialization:** explicit PL011 initialization is implemented; physical clock and wiring verification remains outstanding.
+7. **Execution level and raw image:** validate the proposed raw-image boot path, migrate EL3-specific exception handling to EL2, and rerun boot, panic and exception regressions before switching the default.
 
 ## References and related project files
 
