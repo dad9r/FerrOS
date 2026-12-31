@@ -164,7 +164,7 @@ These findings describe this QEMU setup only. They should not be generalized int
 
 ## Source-derived boot contracts — 2026-12-30
 
-The following expectations come from published source and documentation, not new hardware measurements. The intended direction is to use a raw kernel image in both environments and initially execute the kernel at EL2, subject to validation. The current working development path remains direct ELF boot at EL3.
+The following expectations come from published source and documentation, not new hardware measurements. The accepted [loader and image-format decision](../decisions/boot-loader-and-image-format.md) retains the existing firmware loader and canonical ELF build artifact, derives a raw deployment image, and evaluates raw QEMU boot for fidelity. Direct ELF remains a development option. Kernel execution level is a separate decision: EL2 is a candidate, not a permanent commitment. The current working development path remains direct ELF boot at EL3.
 
 ### Physical Raspberry Pi 4
 
@@ -208,7 +208,7 @@ qemu-system-aarch64 -machine raspi4b -display none -serial stdio -monitor none -
 
 Load the original ELF in GDB for symbols. Inspect the actual entry PC, CurrentEL, SP selection, SCTLR at the current EL, DAIF, x0–x3, DTB header, CNTFRQ_EL0 and secondary-core state before continuing. Confirm the raw image's first instruction corresponds to _start and its load address agrees with the linker. Raw images do not carry ELF entry or NOBITS allocation metadata; FerrOS must clear BSS and reserve its full linked memory footprint itself.
 
-Do not run the existing kernel through exception initialization at EL2: it currently accesses VBAR_EL3 and the EL3 exception-reporting registers, which are inaccessible from EL2. Migrate the exception implementation and regression tests deliberately before making raw boot the default. Retain the working ELF path during investigation. If retaining EL3 entry support, an explicit EL3-to-EL2 transition is required; EL2 cannot access EL3 registers to perform that transition.
+Do not run the existing kernel through exception initialization at EL2: it currently accesses VBAR_EL3 and the EL3 exception-reporting registers, which are inaccessible from EL2. Decide the kernel execution level independently, then migrate the exception implementation and regression tests deliberately before making raw boot the default. Retain the working ELF path during investigation. If retaining EL3 entry support, an explicit EL3-to-EL2 transition is required; EL2 cannot access EL3 registers to perform that transition.
 
 ### Boot argument preservation
 
@@ -230,7 +230,7 @@ The following items remain open:
 4. **Secondary cores:** QEMU core selection, parking and repeatability verified above; physical hardware behavior remains outstanding.
 5. **ELF loader behavior:** if FerrOS later relies on loader-provided zero-fill or other ELF loading details, verify those details directly. The current startup code explicitly clears BSS.
 6. **UART initialization:** explicit PL011 initialization is implemented; physical clock and wiring verification remains outstanding.
-7. **Execution level and raw image:** validate the proposed raw-image boot path, migrate EL3-specific exception handling to EL2, and rerun boot, panic and exception regressions before switching the default.
+7. **Execution level and raw image:** validate the proposed raw-image boot path, decide the kernel execution level, adapt EL3-specific exception handling accordingly, and rerun boot, panic and exception regressions before switching the default.
 
 ## References and related project files
 
